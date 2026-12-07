@@ -1,5 +1,8 @@
 package acidhax.cordova.chromecast;
 
+import android.content.pm.PackageManager;
+import android.os.Build;
+
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
@@ -21,6 +24,10 @@ public final class Chromecast extends CordovaPlugin {
 
     /** Tag for logging. */
     private static final String TAG = "Chromecast";
+    private static final int ANDROID_17_API_LEVEL = 37;
+    private static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
+    private static final int REQUEST_LOCAL_NETWORK_PERMISSION = 1;
+    private CallbackContext pendingSessionRequest;
     /** Object to control the connection to the chromecast. */
     private ChromecastConnection connection;
     /** Object to control the media. */
@@ -190,6 +197,39 @@ public final class Chromecast extends CordovaPlugin {
      * @return true for cordova
      */
     public boolean requestSession(final CallbackContext callbackContext) {
+        cordova.getActivity().runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= ANDROID_17_API_LEVEL
+                    && cordova.getActivity().getApplicationInfo().targetSdkVersion >= ANDROID_17_API_LEVEL
+                    && !cordova.hasPermission(LOCAL_NETWORK_PERMISSION)) {
+                if (pendingSessionRequest != null) {
+                    callbackContext.error("cancel");
+                    return;
+                }
+                pendingSessionRequest = callbackContext;
+                cordova.requestPermission(this, REQUEST_LOCAL_NETWORK_PERMISSION, LOCAL_NETWORK_PERMISSION);
+                return;
+            }
+            showCastDialog(callbackContext);
+        });
+        return true;
+    }
+
+    @Override
+    public void onRequestPermissionResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode != REQUEST_LOCAL_NETWORK_PERMISSION || pendingSessionRequest == null) {
+            return;
+        }
+
+        CallbackContext callbackContext = pendingSessionRequest;
+        pendingSessionRequest = null;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            showCastDialog(callbackContext);
+        } else {
+            callbackContext.error("cancel");
+        }
+    }
+
+    private void showCastDialog(final CallbackContext callbackContext) {
         connection.requestSession(new ChromecastConnection.RequestSessionCallback() {
             @Override
             public void onJoin(JSONObject jsonSession) {
@@ -205,7 +245,6 @@ public final class Chromecast extends CordovaPlugin {
                 callbackContext.error("cancel");
             }
         });
-        return true;
     }
 
     /**
